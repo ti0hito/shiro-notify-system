@@ -217,30 +217,33 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (streamInfo && newContentId) {
         for (const entry of alertsForChannel) {
           try {
-            const alertConfig: AlertConfig = {
-              platform,
-              contentType,
-              message:    entry.alert.message,
-              useWebhook: entry.alert.useWebhook,
-              webhookUrl: entry.alert.webhookUrl,
-              channelId:  entry.alert.channelId,
-              roleId:     entry.alert.roleId,
-              embed:      entry.alert.embed,
-            };
-
-            const payload = buildDiscordPayload(alertConfig, streamInfo);
-
-            await sendNotification({
-              guildId: entry.guildId,
-              alert: {
-                ...entry.alert,
+            // Só envia pro Discord se NÃO for VOD (Live encerrada)
+            if (contentType !== ("vod" as any)) {
+              const alertConfig: AlertConfig = {
+                platform,
                 contentType,
-              },
-              streamInfo,
-              payload,
-            });
+                message:    entry.alert.message,
+                useWebhook: entry.alert.useWebhook,
+                webhookUrl: entry.alert.webhookUrl,
+                channelId:  entry.alert.channelId,
+                roleId:     entry.alert.roleId,
+                embed:      entry.alert.embed,
+              };
 
-            notificationsSent++;
+              const payload = buildDiscordPayload(alertConfig, streamInfo);
+
+              await sendNotification({
+                guildId: entry.guildId,
+                alert: {
+                  ...entry.alert,
+                  contentType,
+                },
+                streamInfo,
+                payload,
+              });
+
+              notificationsSent++;
+            }
           } catch (sendErr) {
             console.error(`[Cron] Erro ao enviar notificação para guild ${entry.guildId}:`, sendErr);
           }

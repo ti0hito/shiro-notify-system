@@ -200,6 +200,8 @@ async function fetchChannelRss(channelId: string): Promise<RssEntry[]> {
 
 interface LiveDetails {
   isLiveNow: boolean;
+  /** true = live encerrada que virou VOD — deve ser ignorada */
+  isVod: boolean;
   viewers: string;
   title: string;
   channelTitle: string;
@@ -227,13 +229,16 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
 
   // isLiveNow = tem liveStreamingDetails E não tem actualEndTime (ainda está ao vivo)
   const isLiveNow = !!lsd && !lsd.actualEndTime && !!lsd.actualStartTime;
+  // isVod = tinha uma live mas ela já terminou (actualEndTime preenchido)
+  const isVod = !!lsd && !!lsd.actualEndTime;
 
   return {
     isLiveNow,
+    isVod,
     viewers: lsd?.concurrentViewers?.toString() ?? "0",
     title: snippet?.title ?? "",
     channelTitle: snippet?.channelTitle ?? "",
-    channelAvatar: "", // Preencher separadamente se necessário
+    channelAvatar: "",
     thumbnail: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
   };
 }
@@ -305,8 +310,25 @@ export async function checkYoutubeChannel(
     return null;
   }
 
-  // 4. Checar se é uma live ao vivo (usa 1 unit da API)
+  // 4. Checar se é uma live ao vivo ou VOD (usa 1 unit da API)
   const details = await getVideoLiveDetails(latest.videoId);
+
+  // 4a. Se é um VOD (live que terminou e virou vídeo), pular silenciosamente
+  // Retornamos um objeto especial para que o check.ts atualize o lastLiveId sem notificar
+  if (details?.isVod) {
+    console.log(`[YouTube] ⏭ Pulando VOD (live encerrada): ${latest.videoId} — "${latest.title}"`);
+    return {
+      videoId: latest.videoId,
+      title: latest.title,
+      url: `https://www.youtube.com/watch?v=${latest.videoId}`,
+      type: "vod" as any, // tipo especial — check.ts vai ignorar a notificação
+      isLiveNow: false,
+      viewers: "0",
+      thumbnail: "",
+      channelName: "",
+      channelAvatar: "",
+    };
+  }
 
   // 5. Buscar avatar do canal (cache 6h — usa 1 unit na 1ª vez)
   const channelInfo = await getChannelInfo(channelId);
@@ -318,7 +340,10 @@ export async function checkYoutubeChannel(
   let type: "live" | "upload" | "short" = "upload";
   if (details?.isLiveNow) {
     type = "live";
-  } else if (latest.title.toLowerCase().includes("#shorts") || latest.title.toLowerCase().includes("shorts")) {
+  } else if (
+    latest.title.toLowerCase().includes("#shorts") ||
+    latest.title.toLowerCase().includes("shorts")
+  ) {
     type = "short";
   }
 
