@@ -1,0 +1,331 @@
+/**
+ * api/check.ts
+ *
+ * Vercel Cron Handler — executa a cada 2 minutos.
+ * 
+ * Fluxo:
+ * 1. Conecta ao MongoDB
+ * 2. Busca todos os GuildConfigs com liveAlerts configurados
+ * 3. Deduplica alertas por handle+platform (1 check por canal único)
+ * 4. Para cada canal único: verifica Twitch ou YouTube
+ * 5. Se há conteúdo novo: para cada servidor que monitora esse canal → envia notificação Discord
+ * 6. Salva o lastLiveId atualizado de volta ao banco
+ */
+
+import "dotenv/config";
+import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { connectDB } from "../lib/db.js";
+import { GuildConfig, type ILiveAlert } from "../models/GuildConfig.js";
+import { checkTwitchChannel, type TwitchStreamInfo } from "../lib/twitch.js";
+import {
+  checkYoutubeChannel,
+  resolveYoutubeChannelId,
+  type YoutubeVideoInfo,
+} from "../lib/youtube.js";
+import { buildDiscordPayload, type StreamInfo, type AlertConfig } from "../lib/notify.js";
+import { sendNotification } from "../lib/discord.js";
+
+// ─── Tipos ────────────────────────────────────────────────────────────────────
+
+/** Chave de deduplicação: handle:platform */
+type ChannelKey = string;
+
+interface AlertWithGuild {
+  guildId: string;
+  configId: string;
+  alertIndex: number;
+  alert: ILiveAlert;
+}
+
+// ─── Deduplicação ────────────────────────────────────────────────────────────
+
+/**
+ * Agrupa todos os alertas por handle+platform.
+ * Isso garante que o mesmo canal seja checado uma única vez,
+ * independentemente de quantos servidores o monitoram.
+ */
+function groupAlertsByChannel(
+  configs: Array<{ guildId: string; _id: any; liveAlerts?: ILiveAlert[] }>
+): Map<ChannelKey, AlertWithGuild[]> {
+  const map = new Map<ChannelKey, AlertWithGuild[]>();
+
+  for (const config of configs) {
+    if (!config.liveAlerts?.length) continue;
+
+    for (let i = 0; i < config.liveAlerts.length; i++) {
+      const alert = config.liveAlerts[i];
+      if (!alert.handle || !alert.channelId || !alert.platform) continue;
+
+      const key: ChannelKey = `${alert.handle.toLowerCase()}:${alert.platform}`;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push({
+        guildId:    config.guildId,
+        configId:   config._id.toString(),
+        alertIndex: i,
+        alert,
+      });
+    }
+  }
+
+  return map;
+}
+
+// ─── Conversores de Tipo ──────────────────────────────────────────────────────
+
+function twitchToStreamInfo(info: TwitchStreamInfo): StreamInfo {
+  return {
+    streamer:  info.streamer,
+    url:       info.url,
+    title:     info.title,
+    game:      info.game,
+    viewers:   info.viewers,
+    avatar:    info.avatar,
+    thumbnail: info.thumbnail,
+  };
+}
+
+function youtubeToStreamInfo(info: YoutubeVideoInfo): StreamInfo {
+  return {
+    streamer:  info.channelName,
+    url:       info.url,
+    title:     info.title,
+    game:      "YouTube",
+    viewers:   info.viewers,
+    avatar:    info.channelAvatar,
+    thumbnail: info.thumbnail,
+  };
+}
+
+// ─── Handler Principal ────────────────────────────────────────────────────────
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Autenticação do cron (Vercel envia Authorization: Bearer <CRON_SECRET>)
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret) {
+    const authHeader = req.headers["authorization"];
+    if (authHeader !== `Bearer ${cronSecret}`) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+  }
+
+  const startTime = Date.now();
+  console.log(`[Cron] ▶ Iniciando check de lives — ${new Date().toISOString()}`);
+
+  try {
+    await connectDB();
+
+    // 1. Buscar todos os servidores com liveAlerts configurados
+    const configs = await GuildConfig.find({
+      liveAlerts: { $exists: true, $not: { $size: 0 } },
+    }).lean();
+
+    if (!configs.length) {
+      console.log("[Cron] Nenhum servidor com liveAlerts. Encerrando.");
+      return res.status(200).json({ checked: 0, elapsed: Date.now() - startTime });
+    }
+
+    console.log(`[Cron] ${configs.length} servidores com alertas. Deduplicando canais...`);
+
+    // 2. Deduplica por handle+platform
+    const channelMap = groupAlertsByChannel(configs as any[]);
+    console.log(`[Cron] ${channelMap.size} canais únicos para verificar.`);
+
+    // 3. Rastrear atualizações necessárias no banco
+    // configId → { alertIndex → novoLastLiveId }
+    const dbUpdates = new Map<string, Map<number, string | undefined>>();
+
+    // Para YouTube, precisamos salvar o channelId resolvido também
+    // configId → { alertIndex → youtubeChannelId }
+    const ytChannelIdUpdates = new Map<string, Map<number, string>>();
+
+    let notificationsSent = 0;
+
+    // 4. Verificar cada canal único
+    for (const [channelKey, alertsForChannel] of channelMap.entries()) {
+      const [handle, platform] = channelKey.split(":") as [string, "twitch" | "youtube"];
+
+      // Pegar o lastLiveId do primeiro alerta do grupo (todos compartilham o mesmo canal)
+      // Usamos o do primeiro que tiver preenchido
+      const lastLiveId = alertsForChannel.find(a => a.alert.lastLiveId)?.alert.lastLiveId ?? null;
+
+      let newContentId: string | undefined;
+      let streamInfo:   StreamInfo | null = null;
+      let contentType:  "live" | "upload" | "short" = "live";
+
+      try {
+        if (platform === "twitch") {
+          // ── Twitch ──────────────────────────────────────────────────────────
+          const twitchInfo = await checkTwitchChannel(handle);
+
+          if (twitchInfo) {
+            // Nova live (stream ID diferente do registrado)
+            if (twitchInfo.streamId !== lastLiveId) {
+              newContentId = twitchInfo.streamId;
+              streamInfo   = twitchToStreamInfo(twitchInfo);
+              contentType  = "live";
+              console.log(`[Cron] 🎮 Twitch ao vivo: ${handle} — "${twitchInfo.title}"`);
+            } else {
+              console.log(`[Cron] ⏸ Twitch: ${handle} ainda ao vivo (mesma stream). Sem notificação.`);
+            }
+          } else {
+            // Offline — limpar lastLiveId se havia um registrado
+            if (lastLiveId) {
+              newContentId = undefined; // sinal para limpar
+              console.log(`[Cron] 📴 Twitch: ${handle} ficou offline. Limpando lastLiveId.`);
+            }
+          }
+        } else if (platform === "youtube") {
+          // ── YouTube ─────────────────────────────────────────────────────────
+          // Precisamos do channelId — tentamos do primeiro alerta que tiver
+          const firstWithChannelId = alertsForChannel.find(a => a.alert.youtubeChannelId);
+          const cachedChannelId    = firstWithChannelId?.alert.youtubeChannelId;
+
+          const channelId = await resolveYoutubeChannelId(handle, cachedChannelId);
+
+          if (!channelId) {
+            console.warn(`[Cron] ⚠️ YouTube: não foi possível resolver channelId para "${handle}". Pulando.`);
+            continue;
+          }
+
+          // Salvar channelId em todos os alertas desse canal (se ainda não salvou)
+          if (!cachedChannelId) {
+            for (const entry of alertsForChannel) {
+              if (!ytChannelIdUpdates.has(entry.configId)) {
+                ytChannelIdUpdates.set(entry.configId, new Map());
+              }
+              ytChannelIdUpdates.get(entry.configId)!.set(entry.alertIndex, channelId);
+            }
+          }
+
+          const ytInfo = await checkYoutubeChannel(channelId, lastLiveId);
+
+          if (ytInfo) {
+            newContentId = ytInfo.videoId;
+            streamInfo   = youtubeToStreamInfo(ytInfo);
+            contentType  = ytInfo.type;
+            console.log(`[Cron] 🎬 YouTube novo conteúdo: ${handle} — "${ytInfo.title}" (${ytInfo.type})`);
+          } else {
+            console.log(`[Cron] ✔ YouTube: ${handle} sem novidades.`);
+          }
+        }
+      } catch (err) {
+        console.error(`[Cron] Erro ao verificar ${handle} (${platform}):`, err);
+        continue;
+      }
+
+      // 5. Se houver novo conteúdo, notificar todos os servidores
+      if (streamInfo && newContentId) {
+        for (const entry of alertsForChannel) {
+          try {
+            const alertConfig: AlertConfig = {
+              platform,
+              contentType,
+              message:    entry.alert.message,
+              useWebhook: entry.alert.useWebhook,
+              webhookUrl: entry.alert.webhookUrl,
+              channelId:  entry.alert.channelId,
+              roleId:     entry.alert.roleId,
+              embed:      entry.alert.embed,
+            };
+
+            const payload = buildDiscordPayload(alertConfig, streamInfo);
+
+            await sendNotification({
+              guildId: entry.guildId,
+              alert: {
+                ...entry.alert,
+                contentType,
+              },
+              streamInfo,
+              payload,
+            });
+
+            notificationsSent++;
+          } catch (sendErr) {
+            console.error(`[Cron] Erro ao enviar notificação para guild ${entry.guildId}:`, sendErr);
+          }
+
+          // Registrar atualização do lastLiveId para este alerta
+          if (!dbUpdates.has(entry.configId)) {
+            dbUpdates.set(entry.configId, new Map());
+          }
+          dbUpdates.get(entry.configId)!.set(entry.alertIndex, newContentId);
+        }
+      } else if (newContentId === undefined && platform === "twitch" && !streamInfo) {
+        // Canal ficou offline — limpar lastLiveId em todos os alertas
+        for (const entry of alertsForChannel) {
+          if (entry.alert.lastLiveId) {
+            if (!dbUpdates.has(entry.configId)) {
+              dbUpdates.set(entry.configId, new Map());
+            }
+            dbUpdates.get(entry.configId)!.set(entry.alertIndex, ""); // string vazia = limpar
+          }
+        }
+      }
+    }
+
+    // 6. Persistir atualizações no banco (em batch)
+    if (dbUpdates.size > 0 || ytChannelIdUpdates.size > 0) {
+      console.log(`[Cron] Salvando atualizações em ${dbUpdates.size + ytChannelIdUpdates.size} configurações...`);
+
+      const allConfigIds = new Set([...dbUpdates.keys(), ...ytChannelIdUpdates.keys()]);
+
+      for (const configId of allConfigIds) {
+        try {
+          // Buscar o config atual para atualizar os alertas pelo índice
+          const config = await GuildConfig.findById(configId);
+          if (!config?.liveAlerts) continue;
+
+          let changed = false;
+
+          // Atualizar lastLiveId
+          const liveIdMap = dbUpdates.get(configId);
+          if (liveIdMap) {
+            for (const [idx, newId] of liveIdMap.entries()) {
+              const alert = config.liveAlerts[idx];
+              if (!alert) continue;
+              alert.lastLiveId = newId || undefined; // "" → undefined (limpa)
+              changed = true;
+            }
+          }
+
+          // Atualizar youtubeChannelId (cache)
+          const ytMap = ytChannelIdUpdates.get(configId);
+          if (ytMap) {
+            for (const [idx, channelId] of ytMap.entries()) {
+              const alert = config.liveAlerts[idx];
+              if (!alert) continue;
+              alert.youtubeChannelId       = channelId;
+              alert.youtubeChannelIdCachedAt = new Date();
+              changed = true;
+            }
+          }
+
+          if (changed) {
+            await GuildConfig.updateOne(
+              { _id: configId },
+              { $set: { liveAlerts: config.liveAlerts } }
+            );
+          }
+        } catch (dbErr) {
+          console.error(`[Cron] Erro ao salvar config ${configId}:`, dbErr);
+        }
+      }
+    }
+
+    const elapsed = Date.now() - startTime;
+    console.log(
+      `[Cron] ✅ Concluído — ${channelMap.size} canais verificados, ${notificationsSent} notificações enviadas (${elapsed}ms)`
+    );
+
+    return res.status(200).json({
+      ok: true,
+      channels: channelMap.size,
+      notifications: notificationsSent,
+      elapsed,
+    });
+  } catch (err: any) {
+    console.error("[Cron] ❌ Erro fatal:", err);
+    return res.status(500).json({ error: err.message });
+  }
+}

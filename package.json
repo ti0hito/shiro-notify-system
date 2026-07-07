@@ -1,0 +1,22 @@
+{
+  "name": "shiro-live-notify",
+  "version": "2.0.0",
+  "description": "Microserviço dedicado de detecção de lives, uploads e shorts para o bot Shiro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch dev.ts",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "mongoose": "^8.5.0",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@vercel/node": "^3.2.19",
+    "tsx": "^4.15.7",
+    "typescript": "^5.5.2"
+  }
+}
