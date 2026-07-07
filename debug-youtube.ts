@@ -38,7 +38,7 @@ async function main() {
       try {
         const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
         const res = await fetch(rssUrl, {
-          headers: { "User-Agent": "Mozilla/5.0 (compatible; ShiroBot/2.0)" }
+          headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" }
         });
 
         if (!res.ok) {

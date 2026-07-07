@@ -139,61 +139,32 @@ interface RssEntry {
   published: string; // ISO date string
 }
 
-// User-Agents reais para evitar bloqueio do YouTube na Vercel
-const RSS_USER_AGENTS = [
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
-  "Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0",
-];
-
 /**
- * Busca o RSS Feed do canal e retorna as últimas entradas.
- * GRATUITO — sem quota, sem autenticação.
+ * Busca o vídeo mais recente do canal usando a API Oficial (1 unit).
+ * Soluciona definitivamente os bloqueios de IP da Vercel no RSS e delays.
+ * Todo canal (UC...) possui uma playlist de envios com o mesmo ID, trocando apenas para (UU...).
  */
-async function fetchChannelRss(channelId: string): Promise<RssEntry[]> {
-  const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
-  const userAgent = RSS_USER_AGENTS[Math.floor(Math.random() * RSS_USER_AGENTS.length)];
+async function fetchLatestVideoViaApi(channelId: string): Promise<RssEntry[]> {
+  // Converte UC... para UU...
+  const uploadsPlaylistId = channelId.replace(/^UC/, "UU");
+  const url = `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=1&key=${getRandomKey()}`;
 
-  const res = await fetch(url, {
-    headers: {
-      "User-Agent": userAgent,
-      "Accept": "application/atom+xml, application/xml, text/xml, */*",
-      "Accept-Language": "en-US,en;q=0.9",
-      "Cache-Control": "no-cache",
-    },
-    signal: AbortSignal.timeout(15000), // 15s para tolerar latência da Vercel
-  });
+  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
 
   if (!res.ok) {
-    throw new Error(`[YouTube RSS] Erro ${res.status} ao buscar feed de ${channelId}`);
+    throw new Error(`[YouTube API] Erro ${res.status} ao buscar uploads playlist de ${channelId}`);
   }
 
-  const xml = await res.text();
-  const entries: RssEntry[] = [];
+  const data = await res.json() as any;
+  const item = data.items?.[0];
 
-  // Parser leve de XML sem dependências externas
-  const entryRegex = /<entry>([\s\S]*?)<\/entry>/g;
-  const videoIdRegex = /<yt:videoId>([^<]+)<\/yt:videoId>/;
-  const titleRegex = /<title>([^<]+)<\/title>/;
-  const publishedRegex = /<published>([^<]+)<\/published>/;
+  if (!item) return [];
 
-  let match: RegExpExecArray | null;
-  while ((match = entryRegex.exec(xml)) !== null) {
-    const entryXml = match[1];
-    const videoIdMatch = videoIdRegex.exec(entryXml);
-    const titleMatch = titleRegex.exec(entryXml);
-    const publishedMatch = publishedRegex.exec(entryXml);
-
-    if (videoIdMatch && titleMatch) {
-      entries.push({
-        videoId: videoIdMatch[1].trim(),
-        title: titleMatch[1].trim(),
-        published: publishedMatch?.[1]?.trim() ?? new Date().toISOString(),
-      });
-    }
-  }
-
-  return entries;
+  return [{
+    videoId: item.snippet.resourceId.videoId,
+    title: item.snippet.title,
+    published: item.snippet.publishedAt,
+  }];
 }
 
 // ─── Confirmar se um vídeo é live ao vivo (1 unit) ──────────────────────────
@@ -294,9 +265,9 @@ export async function checkYoutubeChannel(
   // 1. Buscar RSS (gratuito)
   let entries: RssEntry[];
   try {
-    entries = await fetchChannelRss(channelId);
+    entries = await fetchLatestVideoViaApi(channelId);
   } catch (err) {
-    console.error(`[YouTube RSS] Falha ao buscar feed de ${channelId}:`, err);
+    console.error(`[YouTube] Falha ao buscar latest video de ${channelId}:`, err);
     return null;
   }
 
