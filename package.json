@@ -6,7 +6,6 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch dev.ts",
-    "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

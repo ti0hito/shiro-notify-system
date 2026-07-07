@@ -139,19 +139,29 @@ interface RssEntry {
   published: string; // ISO date string
 }
 
+// User-Agents reais para evitar bloqueio do YouTube na Vercel
+const RSS_USER_AGENTS = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+  "Mozilla/5.0 (X11; Linux x86_64; rv:126.0) Gecko/20100101 Firefox/126.0",
+];
+
 /**
  * Busca o RSS Feed do canal e retorna as últimas entradas.
  * GRATUITO — sem quota, sem autenticação.
  */
 async function fetchChannelRss(channelId: string): Promise<RssEntry[]> {
   const url = `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
+  const userAgent = RSS_USER_AGENTS[Math.floor(Math.random() * RSS_USER_AGENTS.length)];
 
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; ShiroBot/2.0)",
-      "Accept": "application/atom+xml, application/xml, text/xml",
+      "User-Agent": userAgent,
+      "Accept": "application/atom+xml, application/xml, text/xml, */*",
+      "Accept-Language": "en-US,en;q=0.9",
+      "Cache-Control": "no-cache",
     },
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(15000), // 15s para tolerar latência da Vercel
   });
 
   if (!res.ok) {
