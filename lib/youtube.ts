@@ -33,7 +33,7 @@ export interface YoutubeVideoInfo {
   /** URL do vídeo */
   url: string;
   /** Tipo detectado */
-  type: "live" | "upload" | "short";
+  type: "live" | "upload" | "short" | "vod";
   /** true se a live estiver acontecendo agora */
   isLiveNow: boolean;
   /** Número de espectadores (apenas para lives ao vivo) */
@@ -284,15 +284,15 @@ export async function checkYoutubeChannel(
   // 4. Checar se é uma live ao vivo ou VOD (usa 1 unit da API)
   const details = await getVideoLiveDetails(latest.videoId);
 
-  // 4a. Se é um VOD (live que terminou e virou vídeo), pular silenciosamente
-  // Retornamos um objeto especial para que o check.ts atualize o lastLiveId sem notificar
+  // 4a. Se é um VOD (live que terminou e virou vídeo), retornar objeto especial
+  // A decisão de notificar ou apenas atualizar o lastLiveId será do check.ts
   if (details?.isVod) {
-    console.log(`[YouTube] ⏭ Pulando VOD (live encerrada): ${latest.videoId} — "${latest.title}"`);
+    console.log(`[YouTube] 🎬 VOD detectado (live encerrada): ${latest.videoId} — "${latest.title}"`);
     return {
       videoId: latest.videoId,
       title: latest.title,
       url: `https://www.youtube.com/watch?v=${latest.videoId}`,
-      type: "vod" as any, // tipo especial — check.ts vai ignorar a notificação
+      type: "vod",
       isLiveNow: false,
       viewers: "0",
       thumbnail: "",
@@ -308,7 +308,7 @@ export async function checkYoutubeChannel(
   // Shorts geralmente têm menos de 60s, mas não temos duração no RSS.
   // A heurística mais simples é verificar o título ou deixar como "upload" por padrão.
   // O usuário pode configurar separadamente quais tipos notificar.
-  let type: "live" | "upload" | "short" = "upload";
+  let type: "live" | "upload" | "short" | "vod" = "upload";
   if (details?.isLiveNow) {
     type = "live";
   } else if (

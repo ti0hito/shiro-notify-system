@@ -150,7 +150,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       let newContentId: string | undefined;
       let streamInfo:   StreamInfo | null = null;
-      let contentType:  "live" | "upload" | "short" = "live";
+      let contentType:  "live" | "upload" | "short" | "vod" = "live";
 
       try {
         if (platform === "twitch") {
@@ -217,8 +217,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (streamInfo && newContentId) {
         for (const entry of alertsForChannel) {
           try {
-            // Só envia pro Discord se NÃO for VOD (Live encerrada)
-            if (contentType !== ("vod" as any)) {
+            let shouldNotify = false;
+            
+            // Assume default behaviors for backwards compatibility (when fields are undefined)
+            // Livestreams, Videos (uploads), and Shorts default to true. VODs default to false.
+            const notifyLivestreams = entry.alert.notifyLivestreams ?? true;
+            const notifyVideos      = entry.alert.notifyVideos ?? true;
+            const notifyShorts      = entry.alert.notifyShorts ?? true;
+            const notifyVods        = entry.alert.notifyVods ?? false;
+
+            if (contentType === "live" && notifyLivestreams) shouldNotify = true;
+            else if (contentType === "upload" && notifyVideos) shouldNotify = true;
+            else if (contentType === "short" && notifyShorts) shouldNotify = true;
+            else if (contentType === "vod" && notifyVods) shouldNotify = true;
+            
+            if (shouldNotify) {
               const alertConfig: AlertConfig = {
                 platform,
                 contentType,

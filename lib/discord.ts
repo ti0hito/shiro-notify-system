@@ -110,7 +110,7 @@ export interface SendNotificationOptions {
     roleId?: string;
     message?: string;
     embed?: any;
-    contentType?: "live" | "upload" | "short";
+    contentType?: "live" | "upload" | "short" | "vod";
   };
   streamInfo: {
     streamer: string;

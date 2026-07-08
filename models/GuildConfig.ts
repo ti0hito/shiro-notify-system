@@ -19,6 +19,10 @@ export interface ILiveAlert {
   };
   roleId?: string;
   lastLiveId?: string;        // ID da última live/vídeo notificado (evita reenvio)
+  notifyVods?: boolean;
+  notifyVideos?: boolean;
+  notifyShorts?: boolean;
+  notifyLivestreams?: boolean;
   // Cache do channelId do YouTube (evita gastar quota toda vez)
   youtubeChannelId?: string;
   youtubeChannelIdCachedAt?: Date;
@@ -61,6 +65,10 @@ const GuildConfigSchema = new Schema<IGuildConfig>(
           },
           roleId: { type: String },
           lastLiveId: { type: String },
+          notifyVods: { type: Boolean },
+          notifyVideos: { type: Boolean },
+          notifyShorts: { type: Boolean },
+          notifyLivestreams: { type: Boolean },
           youtubeChannelId: { type: String },
           youtubeChannelIdCachedAt: { type: Date },
         },

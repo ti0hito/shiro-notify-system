@@ -31,7 +31,7 @@ export interface StreamInfo {
 export interface AlertConfig {
   platform: "twitch" | "youtube";
   /** Tipo de conteúdo (para personalizar a notificação) */
-  contentType?: "live" | "upload" | "short";
+  contentType?: "live" | "upload" | "short" | "vod";
   message?: string;
   useWebhook?: boolean;
   webhookUrl?: string;
@@ -84,6 +84,13 @@ function getDefaultTexts(
     return {
       titleLine: `**${info.streamer}** publicou um Short!`,
       descLine:  `🎬 **${info.title}**`,
+    };
+  }
+
+  if (type === "vod") {
+    return {
+      titleLine: `**${info.streamer}** publicou a gravação de uma live!`,
+      descLine:  `📹 **${info.title}**`,
     };
   }
 
