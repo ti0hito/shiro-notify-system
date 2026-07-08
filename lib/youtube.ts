@@ -137,6 +137,7 @@ interface RssEntry {
   videoId: string;
   title: string;
   published: string; // ISO date string
+  thumbnailUrl: string;
 }
 
 /**
@@ -159,11 +160,15 @@ async function fetchLatestVideoViaApi(channelId: string): Promise<RssEntry[]> {
   const item = data.items?.[0];
 
   if (!item) return [];
+  
+  const t = item.snippet.thumbnails;
+  const bestThumb = t?.maxres?.url || t?.standard?.url || t?.high?.url || t?.medium?.url || t?.default?.url || `https://i.ytimg.com/vi/${item.snippet.resourceId.videoId}/hqdefault.jpg`;
 
   return [{
     videoId: item.snippet.resourceId.videoId,
     title: item.snippet.title,
     published: item.snippet.publishedAt,
+    thumbnailUrl: bestThumb,
   }];
 }
 
@@ -203,6 +208,9 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
   // isVod = tinha uma live mas ela já terminou (actualEndTime preenchido)
   const isVod = !!lsd && !!lsd.actualEndTime;
 
+  const t = snippet?.thumbnails;
+  const bestThumb = t?.maxres?.url || t?.standard?.url || t?.high?.url || t?.medium?.url || t?.default?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
   return {
     isLiveNow,
     isVod,
@@ -210,7 +218,7 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
     title: snippet?.title ?? "",
     channelTitle: snippet?.channelTitle ?? "",
     channelAvatar: "",
-    thumbnail: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`,
+    thumbnail: bestThumb,
   };
 }
 
@@ -327,7 +335,7 @@ export async function checkYoutubeChannel(
     type,
     isLiveNow: details?.isLiveNow ?? false,
     viewers: details?.viewers ?? "0",
-    thumbnail: `https://i.ytimg.com/vi/${latest.videoId}/maxresdefault.jpg${bust}`,
+    thumbnail: details?.thumbnail || latest.thumbnailUrl,
     channelName: details?.channelTitle || channelInfo.name,
     channelAvatar: channelInfo.avatar ? channelInfo.avatar + bust : "",
   };
