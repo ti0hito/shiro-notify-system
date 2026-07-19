@@ -169,6 +169,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       let newContentId: string | undefined;
       let streamInfo:   StreamInfo | null = null;
       let contentType:  "live" | "upload" | "short" | "vod" = "live";
+      // Flag explícita para o caso Twitch offline — distingue de "mesma stream ainda ativa"
+      let isOffline = false;
 
       try {
         if (platform === "twitch") {
@@ -183,14 +185,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
               contentType  = "live";
               console.log(`[Cron] 🎮 Twitch ao vivo: ${handle} — "${twitchInfo.title}"`);
             } else {
+              // Mesma stream ainda ativa — não notificar, não mexer no lastLiveId
               console.log(`[Cron] ⏸ Twitch: ${handle} ainda ao vivo (mesma stream). Sem notificação.`);
             }
           } else {
-            // Offline — limpar lastLiveId se havia um registrado
-            if (lastLiveId) {
-              newContentId = undefined; // sinal para limpar
-              console.log(`[Cron] 📴 Twitch: ${handle} ficou offline. Limpando lastLiveId.`);
-            }
+            // Offline — marcar para limpar o lastLiveId
+            isOffline = true;
+            console.log(`[Cron] 📴 Twitch: ${handle} ficou offline. Limpando lastLiveId.`);
           }
         } else if (platform === "youtube") {
           // ── YouTube ─────────────────────────────────────────────────────────
@@ -285,7 +286,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           }
           dbUpdates.get(entry.configId)!.set(entry.alertIndex, newContentId);
         }
-      } else if (newContentId === undefined && platform === "twitch" && !streamInfo) {
+      } else if (isOffline && lastLiveId) {
         // Canal ficou offline — limpar lastLiveId em todos os alertas
         for (const entry of alertsForChannel) {
           if (entry.alert.lastLiveId) {
@@ -306,40 +307,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       for (const configId of allConfigIds) {
         try {
-          // Buscar o config atual para atualizar os alertas pelo índice
-          const config = await GuildConfig.findById(configId);
-          if (!config?.liveAlerts) continue;
-
-          let changed = false;
-
-          // Atualizar lastLiveId
           const liveIdMap = dbUpdates.get(configId);
+          const ytMap     = ytChannelIdUpdates.get(configId);
+
+          // Atualizar lastLiveId usando arrayFilters (atômico por índice)
           if (liveIdMap) {
             for (const [idx, newId] of liveIdMap.entries()) {
-              const alert = config.liveAlerts[idx];
-              if (!alert) continue;
-              alert.lastLiveId = newId || undefined; // "" → undefined (limpa)
-              changed = true;
+              // newId vazio significa "limpar" o campo; usamos null para persistir explicitamente
+              const setValue = newId ? newId : null;
+              await GuildConfig.updateOne(
+                { _id: configId },
+                setValue
+                  ? { $set:   { [`liveAlerts.${idx}.lastLiveId`]: setValue } }
+                  : { $unset: { [`liveAlerts.${idx}.lastLiveId`]: "" } }
+              );
             }
           }
 
-          // Atualizar youtubeChannelId (cache)
-          const ytMap = ytChannelIdUpdates.get(configId);
+          // Atualizar youtubeChannelId (cache) usando arrayFilters
           if (ytMap) {
             for (const [idx, channelId] of ytMap.entries()) {
-              const alert = config.liveAlerts[idx];
-              if (!alert) continue;
-              alert.youtubeChannelId       = channelId;
-              alert.youtubeChannelIdCachedAt = new Date();
-              changed = true;
+              await GuildConfig.updateOne(
+                { _id: configId },
+                {
+                  $set: {
+                    [`liveAlerts.${idx}.youtubeChannelId`]:          channelId,
+                    [`liveAlerts.${idx}.youtubeChannelIdCachedAt`]:  new Date(),
+                  },
+                }
+              );
             }
-          }
-
-          if (changed) {
-            await GuildConfig.updateOne(
-              { _id: configId },
-              { $set: { liveAlerts: config.liveAlerts } }
-            );
           }
         } catch (dbErr) {
           console.error(`[Cron] Erro ao salvar config ${configId}:`, dbErr);
