@@ -36,7 +36,24 @@ interface AlertWithGuild {
   alertIndex: number;
   alert: ILiveAlert;
 }
+// ─── Normalização de handles ─────────────────────────────────────────────────
 
+function normalizeChannelHandle(handle: string, platform: "twitch" | "youtube"): string {
+  let normalized = handle.trim();
+
+  if (platform === "twitch") {
+    const match = normalized.match(/twitch\.tv\/([^/?#]+)/i);
+    if (match) normalized = match[1];
+    normalized = normalized.replace(/^@/, "");
+    normalized = normalized.toLowerCase();
+  } else {
+    normalized = normalized.toLowerCase();
+    normalized = normalized.replace(/\?.*$/, "");
+    normalized = normalized.replace(/\/+$/, "");
+  }
+
+  return normalized;
+}
 // ─── Deduplicação ────────────────────────────────────────────────────────────
 
 /**
@@ -56,7 +73,8 @@ function groupAlertsByChannel(
       const alert = config.liveAlerts[i];
       if (!alert.handle || !alert.channelId || !alert.platform) continue;
 
-      const key: ChannelKey = `${alert.handle.toLowerCase()}:${alert.platform}`;
+      const normalizedHandle = normalizeChannelHandle(alert.handle, alert.platform);
+      const key: ChannelKey = `${normalizedHandle}:${alert.platform}`;
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push({
         guildId:    config.guildId,
