@@ -178,6 +178,8 @@ interface LiveDetails {
   isLiveNow: boolean;
   /** true = live encerrada que virou VOD — deve ser ignorada */
   isVod: boolean;
+  /** "upcoming" = live agendada ainda não iniciada, "live" = ao vivo, "none" = vídeo normal */
+  liveBroadcastContent: "upcoming" | "live" | "none";
   viewers: string;
   title: string;
   channelTitle: string;
@@ -207,6 +209,9 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
   const isLiveNow = !!lsd && !lsd.actualEndTime && !!lsd.actualStartTime;
   // isVod = tinha uma live mas ela já terminou (actualEndTime preenchido)
   const isVod = !!lsd && !!lsd.actualEndTime;
+  // liveBroadcastContent: "upcoming" | "live" | "none"
+  const liveBroadcastContent: "upcoming" | "live" | "none" =
+    snippet?.liveBroadcastContent ?? "none";
 
   const t = snippet?.thumbnails;
   const bestThumb = t?.maxres?.url || t?.standard?.url || t?.high?.url || t?.medium?.url || t?.default?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
@@ -214,6 +219,7 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
   return {
     isLiveNow,
     isVod,
+    liveBroadcastContent,
     viewers: lsd?.concurrentViewers?.toString() ?? "0",
     title: snippet?.title ?? "",
     channelTitle: snippet?.channelTitle ?? "",
@@ -292,7 +298,15 @@ export async function checkYoutubeChannel(
   // 4. Checar se é uma live ao vivo ou VOD (usa 1 unit da API)
   const details = await getVideoLiveDetails(latest.videoId);
 
-  // 4a. Se é um VOD (live que terminou e virou vídeo), retornar objeto especial
+  // 4a. Live agendada ainda não iniciada — ignorar SEM salvar o ID.
+  // Quando a live começar de verdade, o mesmo videoId será detectado novamente
+  // e notificado corretamente como "live".
+  if (details?.liveBroadcastContent === "upcoming") {
+    console.log(`[YouTube] ⏳ Live agendada (upcoming), aguardando início: ${latest.videoId} — "${latest.title}"`);
+    return null;
+  }
+
+  // 4b. Se é um VOD (live que terminou e virou vídeo), retornar objeto especial
   // A decisão de notificar ou apenas atualizar o lastLiveId será do check.ts
   if (details?.isVod) {
     console.log(`[YouTube] 🎬 VOD detectado (live encerrada): ${latest.videoId} — "${latest.title}"`);
