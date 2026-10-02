@@ -41,7 +41,36 @@ export interface AlertConfig {
     title?: string;
     description?: string;
     color?: string;
+    /** Imagens configuradas na dashboard (aceitam {avatar}, {thumbnail}...). */
+    thumbnailUrl?: string;
+    imageUrl?: string;
+    /** Linha com o link abaixo da descrição. Padrão: "🔗 {url}". */
+    showLink?: boolean;
+    linkText?: string;
+    /** Botão de link (estilo 5) dentro do card. */
+    button?: { enabled?: boolean; label?: string; emoji?: string; target?: string };
   };
+}
+
+const DEFAULT_LINK_TEXT = "🔗 {url}";
+
+/** Só envia links http(s) válidos: o Discord recusa a mensagem inteira se um link for inválido. */
+function httpUrl(value: string): string | undefined {
+  try {
+    const u = new URL(value.trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** "😀" ou "<:nome:id>" → emoji da API do Discord. */
+function parseEmoji(text?: string): { id?: string; name?: string; animated?: boolean } | undefined {
+  const t = text?.trim();
+  if (!t) return undefined;
+  const m = /^<(a)?:(\w{2,32}):(\d{17,20})>$/.exec(t);
+  if (m) return { id: m[3], name: m[2], ...(m[1] ? { animated: true } : {}) };
+  return { name: t.slice(0, 32) };
 }
 
 // ─── Substituição de Variáveis ────────────────────────────────────────────────
@@ -129,30 +158,50 @@ export function buildDiscordPayload(alert: AlertConfig, info: StreamInfo): objec
     ? replaceVars(alert.embed.description, info, roleId)
     : defaults.descLine;
 
+  // Linha do link (editável na dashboard; antes era sempre "🔗 {url}")
+  const linkLine = alert.embed?.showLink === false ? "" : replaceVars(alert.embed?.linkText ?? DEFAULT_LINK_TEXT, info, roleId).trim();
+
   // Texto completo do container
-  const fullText = `### ${titleLine}\n${descLine}\n🔗 ${info.url}`;
+  const fullText = [`### ${titleLine}`, descLine, linkLine].filter(Boolean).join("\n");
 
-  // Seção com thumbnail opcional
-  const sectionData: any = { content: fullText };
-  if (info.avatar) sectionData.thumbnail = { media: { url: info.avatar }, type: 11 };
+  // Imagens: as da dashboard (com variáveis) ou, sem configuração, avatar e thumbnail da live
+  const thumbUrl = httpUrl(replaceVars(alert.embed?.thumbnailUrl || "{avatar}", info, roleId));
+  const imageUrl = httpUrl(replaceVars(alert.embed?.imageUrl || "{thumbnail}", info, roleId));
 
-  // Componentes do container
+  // Componentes do container (seção só existe com miniatura; sem ela, texto simples)
   const containerComponents: any[] = [
-    {
-      type: 9,       // Section
-      components: [
-        { type: 10, content: fullText }, // Text Display
-      ],
-      ...(info.avatar ? { accessory: { type: 11, media: { url: info.avatar } } } : {}),
-    },
+    thumbUrl
+      ? { type: 9, components: [{ type: 10, content: fullText }], accessory: { type: 11, media: { url: thumbUrl } } }
+      : { type: 10, content: fullText },
   ];
 
   // Galeria de mídia (thumbnail da live/vídeo)
-  if (info.thumbnail) {
+  if (imageUrl) {
     containerComponents.push({
       type: 12, // Media Gallery
-      items: [{ media: { url: info.thumbnail } }],
+      items: [{ media: { url: imageUrl } }],
     });
+  }
+
+  // Botão de link para a live/vídeo
+  const button = alert.embed?.button;
+  if (button?.enabled) {
+    const target = httpUrl(replaceVars(button.target || "{url}", info, roleId));
+    if (target) {
+      const emoji = parseEmoji(button.emoji);
+      containerComponents.push({
+        type: 1, // Action Row
+        components: [
+          {
+            type: 2, // Button
+            style: 5, // Link
+            label: (replaceVars(button.label || "Assistir", info, roleId) || "Assistir").slice(0, 80),
+            url: target,
+            ...(emoji ? { emoji } : {}),
+          },
+        ],
+      });
+    }
   }
 
   // Container principal

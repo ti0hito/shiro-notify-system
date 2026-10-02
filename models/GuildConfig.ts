@@ -16,6 +16,9 @@ export interface ILiveAlert {
     color?: string;
     imageUrl?: string;
     thumbnailUrl?: string;
+    showLink?: boolean;
+    linkText?: string;
+    button?: { enabled?: boolean; label?: string; emoji?: string; target?: string };
   };
   roleId?: string;
   lastLiveId?: string;        // ID da última live/vídeo notificado (evita reenvio)
@@ -62,6 +65,14 @@ const GuildConfigSchema = new Schema<IGuildConfig>(
             color: { type: String },
             imageUrl: { type: String },
             thumbnailUrl: { type: String },
+            showLink: { type: Boolean },
+            linkText: { type: String },
+            button: {
+              enabled: { type: Boolean },
+              label: { type: String },
+              emoji: { type: String },
+              target: { type: String },
+            },
           },
           roleId: { type: String },
           lastLiveId: { type: String },
