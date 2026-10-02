@@ -44,6 +44,8 @@ export interface YoutubeVideoInfo {
   channelName: string;
   /** Avatar do canal (URL) */
   channelAvatar: string;
+  /** Banner do canal (brandingSettings) */
+  channelBanner?: string;
 }
 
 // ─── Resolver Handle → ChannelId ─────────────────────────────────────────────
@@ -184,6 +186,8 @@ interface LiveDetails {
   title: string;
   channelTitle: string;
   channelAvatar: string;
+  /** Banner do canal (brandingSettings) */
+  channelBanner?: string;
   thumbnail: string;
 }
 
@@ -229,25 +233,28 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
 }
 
 // ─── Cache de avatar do canal ──────────────────────────────────────────────
-const channelAvatarCache = new Map<string, { avatar: string; name: string; expiresAt: number }>();
+const channelAvatarCache = new Map<string, { avatar: string; name: string; banner: string; expiresAt: number }>();
 const AVATAR_CACHE_TTL = 6 * 60 * 60 * 1000; // 6 horas
 
-async function getChannelInfo(channelId: string): Promise<{ avatar: string; name: string }> {
+async function getChannelInfo(channelId: string): Promise<{ avatar: string; name: string; banner: string }> {
   const cached = channelAvatarCache.get(channelId);
   if (cached && Date.now() < cached.expiresAt) {
-    return { avatar: cached.avatar, name: cached.name };
+    return { avatar: cached.avatar, name: cached.name, banner: cached.banner };
   }
 
   try {
     const res = await fetch(
-      `https://www.googleapis.com/youtube/v3/channels?part=snippet&id=${encodeURIComponent(channelId)}&key=${getRandomKey()}`,
+      `https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings&id=${encodeURIComponent(channelId)}&key=${getRandomKey()}`,
       { signal: AbortSignal.timeout(8000) }
     );
 
     if (res.ok) {
       const data = (await res.json()) as any;
       const snippet = data.items?.[0]?.snippet;
+      const bannerUrl = data.items?.[0]?.brandingSettings?.image?.bannerExternalUrl;
       const info = {
+        // Sem tamanho na URL o Google devolve uma imagem pequena; =w1280 pede a versão larga
+        banner: bannerUrl ? `${bannerUrl}=w1280` : "",
         avatar: snippet?.thumbnails?.high?.url ?? snippet?.thumbnails?.default?.url ?? "",
         name: snippet?.title ?? "",
       };
@@ -258,7 +265,7 @@ async function getChannelInfo(channelId: string): Promise<{ avatar: string; name
     // silencia erros — avatar é cosmético
   }
 
-  return { avatar: "", name: "" };
+  return { avatar: "", name: "", banner: "" };
 }
 
 // ─── Função Principal ────────────────────────────────────────────────────────
@@ -352,5 +359,6 @@ export async function checkYoutubeChannel(
     thumbnail: details?.thumbnail || latest.thumbnailUrl,
     channelName: details?.channelTitle || channelInfo.name,
     channelAvatar: channelInfo.avatar ? channelInfo.avatar + bust : "",
+    channelBanner: channelInfo.banner,
   };
 }

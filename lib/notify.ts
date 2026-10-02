@@ -12,6 +12,7 @@
  *   {viewers}    — Número de espectadores (live) ou "" (upload)
  *   {avatar}     — URL do avatar do canal
  *   {thumbnail}  — URL da thumbnail
+ *   {banner}     — Banner do canal (YouTube) ou imagem offline (Twitch)
  *   {live_role}  — Menção ao cargo (@&roleId) se configurado
  */
 
@@ -26,6 +27,7 @@ export interface StreamInfo {
   viewers: string;
   avatar: string;
   thumbnail: string;
+  banner?: string;
 }
 
 export interface AlertConfig {
@@ -85,7 +87,8 @@ function replaceVars(text: string, info: StreamInfo, roleId?: string): string {
     .replace(/{game}/g,      info.game)
     .replace(/{viewers}/g,   info.viewers)
     .replace(/{avatar}/g,    info.avatar)
-    .replace(/{thumbnail}/g, info.thumbnail);
+    .replace(/{thumbnail}/g, info.thumbnail)
+    .replace(/{banner}/g, info.banner ?? "");
 
   result = roleId
     ? result.replace(/{live_role}/g, `<@&${roleId}>`)

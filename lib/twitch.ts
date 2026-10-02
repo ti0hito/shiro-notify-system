@@ -34,6 +34,8 @@ async function getAppToken(): Promise<string> {
 interface TwitchUserInfo {
   displayName: string;
   avatar: string;
+  /** Imagem de canal offline (a API da Twitch não expõe o banner do perfil) */
+  banner: string;
   expiresAt: number;
 }
 
@@ -59,6 +61,8 @@ export interface TwitchStreamInfo {
   avatar: string;
   /** Thumbnail da live */
   thumbnail: string;
+  /** Banner do canal (imagem offline) */
+  banner: string;
 }
 
 // ─── Função Principal ────────────────────────────────────────────────────────
@@ -105,6 +109,7 @@ export async function checkTwitchChannel(handle: string): Promise<TwitchStreamIn
     ui = {
       displayName: user?.display_name || stream.user_name || username,
       avatar:      user?.profile_image_url ?? "",
+      banner:      user?.offline_image_url ?? "",
       expiresAt:   Date.now() + USER_TTL,
     };
     userCache.set(username, ui);
@@ -120,6 +125,7 @@ export async function checkTwitchChannel(handle: string): Promise<TwitchStreamIn
     game:      stream.game_name || "Just Chatting",
     viewers:   stream.viewer_count?.toString() ?? "0",
     avatar:    ui.avatar ? ui.avatar + bust : "",
+    banner:    ui.banner || "",
     thumbnail: stream.thumbnail_url
       ? stream.thumbnail_url.replace("{width}", "1280").replace("{height}", "720") + bust
       : "",

@@ -99,6 +99,7 @@ function twitchToStreamInfo(info: TwitchStreamInfo): StreamInfo {
     viewers:   info.viewers,
     avatar:    info.avatar,
     thumbnail: info.thumbnail,
+    banner:    info.banner,
   };
 }
 
@@ -111,6 +112,7 @@ function youtubeToStreamInfo(info: YoutubeVideoInfo): StreamInfo {
     viewers:   info.viewers,
     avatar:    info.channelAvatar,
     thumbnail: info.thumbnail,
+    banner:    info.channelBanner ?? "",
   };
 }
 
