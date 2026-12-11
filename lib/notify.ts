@@ -55,6 +55,31 @@ export interface AlertConfig {
 }
 
 const DEFAULT_LINK_TEXT = "🔗 {url}";
+const MAX_TITLE_LENGTH = 60;
+
+/**
+ * Limita o tamanho do título para evitar que quebre o layout do Section (Components v2)
+ * ao lado da miniatura no Discord, e evita colchetes abertos que quebrariam links markdown.
+ */
+function truncateTitle(title: string, maxLength = MAX_TITLE_LENGTH): string {
+  const clean = title.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLength) return clean;
+
+  let cut = clean.slice(0, maxLength - 3).trimEnd();
+  const lastSpace = cut.lastIndexOf(" ");
+  if (lastSpace > Math.floor(maxLength * 0.6)) {
+    cut = cut.slice(0, lastSpace).trimEnd();
+  }
+
+  // Evita deixar um "[" sem "]" fechando dentro de templates como "[{title}]({url})"
+  const lastOpen = cut.lastIndexOf("[");
+  const lastClose = cut.lastIndexOf("]");
+  if (lastOpen > lastClose && lastOpen > 0) {
+    cut = cut.slice(0, lastOpen).trimEnd();
+  }
+
+  return `${cut}...`;
+}
 
 /** Só envia links http(s) válidos: o Discord recusa a mensagem inteira se um link for inválido. */
 function httpUrl(value: string): string | undefined {
@@ -80,10 +105,12 @@ function parseEmoji(text?: string): { id?: string; name?: string; animated?: boo
 function replaceVars(text: string, info: StreamInfo, roleId?: string): string {
   if (!text) return "";
 
+  const safeTitle = truncateTitle(info.title);
+
   let result = text
     .replace(/{streamer}/g,  info.streamer)
     .replace(/{url}/g,       info.url)
-    .replace(/{title}/g,     info.title)
+    .replace(/{title}/g,     safeTitle)
     .replace(/{game}/g,      info.game)
     .replace(/{viewers}/g,   info.viewers)
     .replace(/{avatar}/g,    info.avatar)
@@ -104,25 +131,26 @@ function getDefaultTexts(
   info: StreamInfo
 ): { titleLine: string; descLine: string } {
   const type = alert.contentType ?? "live";
+  const safeTitle = truncateTitle(info.title);
 
   if (type === "upload") {
     return {
       titleLine: `**${info.streamer}** publicou um vídeo novo!`,
-      descLine:  `📹 **${info.title}**`,
+      descLine:  `📹 **${safeTitle}**`,
     };
   }
 
   if (type === "short") {
     return {
       titleLine: `**${info.streamer}** publicou um Short!`,
-      descLine:  `🎬 **${info.title}**`,
+      descLine:  `🎬 **${safeTitle}**`,
     };
   }
 
   if (type === "vod") {
     return {
       titleLine: `**${info.streamer}** publicou a gravação de uma live!`,
-      descLine:  `📹 **${info.title}**`,
+      descLine:  `📹 **${safeTitle}**`,
     };
   }
 
