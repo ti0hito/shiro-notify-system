@@ -182,6 +182,8 @@ interface LiveDetails {
   isVod: boolean;
   /** "upcoming" = live agendada ainda não iniciada, "live" = ao vivo, "none" = vídeo normal */
   liveBroadcastContent: "upcoming" | "live" | "none";
+  /** Duração em segundos (via contentDetails.duration) */
+  durationSeconds?: number;
   viewers: string;
   title: string;
   channelTitle: string;
@@ -191,9 +193,44 @@ interface LiveDetails {
   thumbnail: string;
 }
 
+function parseIsoDurationSeconds(iso?: string): number | undefined {
+  if (!iso) return undefined;
+  const m = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(iso);
+  if (!m) return undefined;
+  const hours = Number(m[1] || 0);
+  const mins = Number(m[2] || 0);
+  const secs = Number(m[3] || 0);
+  return hours * 3600 + mins * 60 + secs;
+}
+
+/**
+ * Verifica se um vídeo do YouTube é um Short.
+ * Primário: HEAD em /shorts/{id} sem seguir redirects (200 = Short, 303 = vídeo normal).
+ * Fallback: título contendo "shorts" ou duração <= 60s.
+ */
+async function isYoutubeShort(videoId: string, title: string, durationSeconds?: number): Promise<boolean> {
+  try {
+    const res = await fetch(`https://www.youtube.com/shorts/${encodeURIComponent(videoId)}`, {
+      method: "HEAD",
+      redirect: "manual",
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 200) return true;
+    if (res.status >= 300 && res.status < 400) return false;
+  } catch {
+    // Fallback abaixo caso o endpoint /shorts falhe ou sofra timeout
+  }
+
+  const lowerTitle = title.toLowerCase();
+  if (lowerTitle.includes("#shorts") || lowerTitle.includes("shorts")) {
+    return true;
+  }
+  return durationSeconds !== undefined && durationSeconds <= 60;
+}
+
 async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null> {
   const res = await fetch(
-    `https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails,snippet&id=${encodeURIComponent(videoId)}&key=${getRandomKey()}`,
+    `https://www.googleapis.com/youtube/v3/videos?part=liveStreamingDetails,snippet,contentDetails&id=${encodeURIComponent(videoId)}&key=${getRandomKey()}`,
     { signal: AbortSignal.timeout(8000) }
   );
 
@@ -224,6 +261,7 @@ async function getVideoLiveDetails(videoId: string): Promise<LiveDetails | null>
     isLiveNow,
     isVod,
     liveBroadcastContent,
+    durationSeconds: parseIsoDurationSeconds(item.contentDetails?.duration),
     viewers: lsd?.concurrentViewers?.toString() ?? "0",
     title: snippet?.title ?? "",
     channelTitle: snippet?.channelTitle ?? "",
@@ -334,16 +372,10 @@ export async function checkYoutubeChannel(
   const channelInfo = await getChannelInfo(channelId);
 
   // 6. Detectar tipo do vídeo
-  // Shorts geralmente têm menos de 60s, mas não temos duração no RSS.
-  // A heurística mais simples é verificar o título ou deixar como "upload" por padrão.
-  // O usuário pode configurar separadamente quais tipos notificar.
   let type: "live" | "upload" | "short" | "vod" = "upload";
   if (details?.isLiveNow) {
     type = "live";
-  } else if (
-    latest.title.toLowerCase().includes("#shorts") ||
-    latest.title.toLowerCase().includes("shorts")
-  ) {
+  } else if (await isYoutubeShort(latest.videoId, details?.title || latest.title, details?.durationSeconds)) {
     type = "short";
   }
 
