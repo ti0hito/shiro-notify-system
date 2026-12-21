@@ -29,6 +29,9 @@ import { sendNotification } from "../lib/discord.js";
 /** Chave de deduplicação: handle:platform */
 type ChannelKey = string;
 
+/** Trava em memória contra reenvio do mesmo conteúdo no mesmo processo */
+const memoryNotifiedIds = new Map<ChannelKey, Set<string>>();
+
 interface AlertWithGuild {
   guildId: string;
   configId: string;
@@ -160,8 +163,11 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
     console.log(`[Cron] ${channelMap.size} canais únicos para verificar.`);
 
     // 3. Rastrear atualizações necessárias no banco
-    // configId → { alertIndex → novoLastLiveId }
-    const dbUpdates = new Map<string, Map<number, string | undefined>>();
+    // configId → { alertIndex → { id, publishedAt? } }
+    const dbUpdates = new Map<
+      string,
+      Map<number, { id: string; publishedAt?: Date }>
+    >();
 
     // Para YouTube, precisamos salvar o channelId resolvido também
     // configId → { alertIndex → youtubeChannelId }
@@ -178,6 +184,7 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
       const lastLiveId = alertsForChannel.find(a => a.alert.lastLiveId)?.alert.lastLiveId ?? null;
 
       let newContentId: string | undefined;
+      let newPublishedAt: Date | undefined;
       let streamInfo:   StreamInfo | null = null;
       let contentType:  "live" | "upload" | "short" | "vod" = "live";
       // Flag explícita para o caso Twitch offline — distingue de "mesma stream ainda ativa"
@@ -227,10 +234,34 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
             }
           }
 
-          const ytInfo = await checkYoutubeChannel(channelId, lastLiveId);
+          const knownVideoIds = new Set<string>(memoryNotifiedIds.get(channelKey) ?? []);
+          let latestPublishedAt: Date | null = null;
+          for (const entry of alertsForChannel) {
+            if (entry.alert.lastLiveId) knownVideoIds.add(entry.alert.lastLiveId);
+            for (const vid of entry.alert.notifiedVideoIds ?? []) {
+              knownVideoIds.add(vid);
+            }
+            if (entry.alert.lastPublishedAt) {
+              const d = new Date(entry.alert.lastPublishedAt);
+              if (!Number.isNaN(d.getTime()) && (!latestPublishedAt || d > latestPublishedAt)) {
+                latestPublishedAt = d;
+              }
+            }
+          }
+
+          const ytInfo = await checkYoutubeChannel(
+            channelId,
+            lastLiveId,
+            knownVideoIds,
+            latestPublishedAt
+          );
 
           if (ytInfo) {
             newContentId = ytInfo.videoId;
+            if (ytInfo.publishedAt) {
+              const parsed = new Date(ytInfo.publishedAt);
+              if (!Number.isNaN(parsed.getTime())) newPublishedAt = parsed;
+            }
             streamInfo   = youtubeToStreamInfo(ytInfo);
             contentType  = ytInfo.type;
             console.log(`[Cron] 🎬 YouTube novo conteúdo: ${handle} — "${ytInfo.title}" (${ytInfo.type})`);
@@ -295,7 +326,18 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
           if (!dbUpdates.has(entry.configId)) {
             dbUpdates.set(entry.configId, new Map());
           }
-          dbUpdates.get(entry.configId)!.set(entry.alertIndex, newContentId);
+          dbUpdates.get(entry.configId)!.set(entry.alertIndex, {
+            id: newContentId,
+            publishedAt: newPublishedAt,
+          });
+        }
+
+        // Registrar em memória imediatamente para impedir reenvio no mesmo processo
+        if (platform === "youtube") {
+          if (!memoryNotifiedIds.has(channelKey)) {
+            memoryNotifiedIds.set(channelKey, new Set());
+          }
+          memoryNotifiedIds.get(channelKey)!.add(newContentId);
         }
       } else if (isOffline && lastLiveId) {
         // Canal ficou offline — limpar lastLiveId em todos os alertas
@@ -304,7 +346,7 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
             if (!dbUpdates.has(entry.configId)) {
               dbUpdates.set(entry.configId, new Map());
             }
-            dbUpdates.get(entry.configId)!.set(entry.alertIndex, ""); // string vazia = limpar
+            dbUpdates.get(entry.configId)!.set(entry.alertIndex, { id: "" }); // string vazia = limpar
           }
         }
       }
@@ -321,17 +363,34 @@ export default async function handler(req: CheckRequest, res: CheckResponse) {
           const liveIdMap = dbUpdates.get(configId);
           const ytMap     = ytChannelIdUpdates.get(configId);
 
-          // Atualizar lastLiveId usando arrayFilters (atômico por índice)
+          // Atualizar lastLiveId (e histórico do YouTube)
           if (liveIdMap) {
-            for (const [idx, newId] of liveIdMap.entries()) {
-              // newId vazio significa "limpar" o campo; usamos null para persistir explicitamente
-              const setValue = newId ? newId : null;
-              await GuildConfig.updateOne(
-                { _id: configId },
-                setValue
-                  ? { $set:   { [`liveAlerts.${idx}.lastLiveId`]: setValue } }
-                  : { $unset: { [`liveAlerts.${idx}.lastLiveId`]: "" } }
-              );
+            for (const [idx, update] of liveIdMap.entries()) {
+              if (!update.id) {
+                await GuildConfig.updateOne(
+                  { _id: configId },
+                  { $unset: { [`liveAlerts.${idx}.lastLiveId`]: "" } }
+                );
+              } else {
+                const setFields: Record<string, any> = {
+                  [`liveAlerts.${idx}.lastLiveId`]: update.id,
+                };
+                if (update.publishedAt) {
+                  setFields[`liveAlerts.${idx}.lastPublishedAt`] = update.publishedAt;
+                }
+                await GuildConfig.updateOne(
+                  { _id: configId },
+                  {
+                    $set: setFields,
+                    $push: {
+                      [`liveAlerts.${idx}.notifiedVideoIds`]: {
+                        $each: [update.id],
+                        $slice: -20,
+                      },
+                    },
+                  }
+                );
+              }
             }
           }
 

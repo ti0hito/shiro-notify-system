@@ -22,6 +22,8 @@ export interface ILiveAlert {
   };
   roleId?: string;
   lastLiveId?: string;        // ID da última live/vídeo notificado (evita reenvio)
+  notifiedVideoIds?: string[]; // Histórico dos últimos vídeos notificados (evita loop de cache RSS)
+  lastPublishedAt?: Date;     // Data de publicação do último conteúdo notificado
   notifyVods?: boolean;
   notifyVideos?: boolean;
   notifyShorts?: boolean;
@@ -76,6 +78,8 @@ const GuildConfigSchema = new Schema<IGuildConfig>(
           },
           roleId: { type: String },
           lastLiveId: { type: String },
+          notifiedVideoIds: { type: [String] },
+          lastPublishedAt: { type: Date },
           notifyVods: { type: Boolean },
           notifyVideos: { type: Boolean },
           notifyShorts: { type: Boolean },

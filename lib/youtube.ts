@@ -46,6 +46,8 @@ export interface YoutubeVideoInfo {
   channelAvatar: string;
   /** Banner do canal (brandingSettings) */
   channelBanner?: string;
+  /** Data de publicação ISO (para evitar regressão por cache antigo do RSS) */
+  publishedAt?: string;
 }
 
 // ─── Resolver Handle → ChannelId ─────────────────────────────────────────────
@@ -381,7 +383,9 @@ async function getChannelInfo(channelId: string): Promise<{ avatar: string; name
  */
 export async function checkYoutubeChannel(
   channelId: string,
-  lastKnownVideoId?: string | null
+  lastKnownVideoId?: string | null,
+  knownVideoIds?: Set<string>,
+  lastPublishedAt?: Date | null
 ): Promise<YoutubeVideoInfo | null> {
   // 1. Buscar RSS (gratuito, 0 units) com fallback para API
   let entries: RssEntry[];
@@ -397,9 +401,21 @@ export async function checkYoutubeChannel(
   // 2. Pegar o vídeo mais recente
   const latest = entries[0];
 
-  // 3. Se é o mesmo que já foi notificado, ignorar
-  if (latest.videoId === lastKnownVideoId) {
+  // 3. Se é o mesmo que já foi notificado (ou está no histórico recente), ignorar
+  if (latest.videoId === lastKnownVideoId || knownVideoIds?.has(latest.videoId)) {
     return null;
+  }
+
+  // 3a. Proteção contra cache antigo do RSS: nunca regredir para um vídeo mais antigo
+  // do que o último vídeo já notificado.
+  if (lastPublishedAt && latest.published) {
+    const publishedMs = Date.parse(latest.published);
+    if (Number.isFinite(publishedMs) && publishedMs <= lastPublishedAt.getTime()) {
+      console.warn(
+        `[YouTube] ⏪ Ignorando cache antigo do RSS para ${channelId}: ${latest.videoId} (${latest.published}) <= último notificado (${lastPublishedAt.toISOString()})`
+      );
+      return null;
+    }
   }
 
   // 4. Checar se é uma live ao vivo ou VOD (usa 1 unit da API)
@@ -427,6 +443,7 @@ export async function checkYoutubeChannel(
       thumbnail: "",
       channelName: "",
       channelAvatar: "",
+      publishedAt: latest.published,
     };
   }
 
@@ -454,5 +471,6 @@ export async function checkYoutubeChannel(
     channelName: details?.channelTitle || channelInfo.name,
     channelAvatar: channelInfo.avatar ? channelInfo.avatar + bust : "",
     channelBanner: channelInfo.banner,
+    publishedAt: latest.published,
   };
 }
