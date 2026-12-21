@@ -142,9 +142,59 @@ interface RssEntry {
   thumbnailUrl: string;
 }
 
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'");
+}
+
 /**
- * Busca o vídeo mais recente do canal usando a API Oficial (1 unit).
- * Soluciona definitivamente os bloqueios de IP da Vercel no RSS e delays.
+ * Busca os vídeos mais recentes do canal via RSS Feed gratuito (0 units de quota).
+ */
+async function fetchLatestVideoViaRss(channelId: string): Promise<RssEntry[]> {
+  const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`;
+  const res = await fetch(rssUrl, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+    },
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!res.ok) {
+    throw new Error(`[YouTube RSS] Erro ${res.status} ao buscar feed de ${channelId}`);
+  }
+
+  const xml = await res.text();
+  if (!xml.includes("<feed")) {
+    throw new Error(`[YouTube RSS] Resposta inválida para ${channelId}`);
+  }
+
+  const entryMatch = /<entry>([\s\S]*?)<\/entry>/.exec(xml);
+  if (!entryMatch) return [];
+
+  const entryXml = entryMatch[1];
+  const videoId = /<yt:videoId>([^<]+)<\/yt:videoId>/.exec(entryXml)?.[1]?.trim();
+  const rawTitle = /<title>([^<]*)<\/title>/.exec(entryXml)?.[1]?.trim() ?? "";
+  const published = /<published>([^<]+)<\/published>/.exec(entryXml)?.[1]?.trim() ?? "";
+  const thumbUrl =
+    /<media:thumbnail[^>]+url="([^"]+)"/.exec(entryXml)?.[1]?.trim() ||
+    (videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : "");
+
+  if (!videoId) return [];
+
+  return [{
+    videoId,
+    title: decodeXmlEntities(rawTitle),
+    published,
+    thumbnailUrl: thumbUrl,
+  }];
+}
+
+/**
+ * Busca o vídeo mais recente usando a API Oficial (1 unit) como fallback caso o RSS falhe.
  * Todo canal (UC...) possui uma playlist de envios com o mesmo ID, trocando apenas para (UU...).
  */
 async function fetchLatestVideoViaApi(channelId: string): Promise<RssEntry[]> {
@@ -172,6 +222,18 @@ async function fetchLatestVideoViaApi(channelId: string): Promise<RssEntry[]> {
     published: item.snippet.publishedAt,
     thumbnailUrl: bestThumb,
   }];
+}
+
+/**
+ * Tenta RSS primeiro (0 units); se falhar, faz fallback para a API oficial (1 unit).
+ */
+async function fetchLatestVideo(channelId: string): Promise<RssEntry[]> {
+  try {
+    return await fetchLatestVideoViaRss(channelId);
+  } catch (rssErr: any) {
+    console.warn(`[YouTube] RSS falhou para ${channelId} (${rssErr?.message ?? rssErr}), usando fallback API...`);
+    return await fetchLatestVideoViaApi(channelId);
+  }
 }
 
 // ─── Confirmar se um vídeo é live ao vivo (1 unit) ──────────────────────────
@@ -321,10 +383,10 @@ export async function checkYoutubeChannel(
   channelId: string,
   lastKnownVideoId?: string | null
 ): Promise<YoutubeVideoInfo | null> {
-  // 1. Buscar RSS (gratuito)
+  // 1. Buscar RSS (gratuito, 0 units) com fallback para API
   let entries: RssEntry[];
   try {
-    entries = await fetchLatestVideoViaApi(channelId);
+    entries = await fetchLatestVideo(channelId);
   } catch (err) {
     console.error(`[YouTube] Falha ao buscar latest video de ${channelId}:`, err);
     return null;

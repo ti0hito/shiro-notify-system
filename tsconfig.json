@@ -14,6 +14,6 @@
     "declarationMap": true,
     "sourceMap": true
   },
-  "include": ["api/**/*", "lib/**/*", "models/**/*"],
+  "include": ["api/**/*", "lib/**/*", "models/**/*", "worker.ts"],
   "exclude": ["node_modules", "dist"]
 }

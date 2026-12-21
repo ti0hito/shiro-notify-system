@@ -5,6 +5,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "tsx worker.ts",
+    "check:once": "tsx worker.ts --once",
     "dev": "tsx watch dev.ts",
     "typecheck": "tsc --noEmit"
   },
