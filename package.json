@@ -11,12 +11,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "mongoose": "^8.5.0",
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "mongoose": "^9.13.6"
   },
   "devDependencies": {
     "@types/node": "^20.14.0",
-    "@vercel/node": "^3.2.19",
     "tsx": "^4.15.7",
     "typescript": "^5.5.2"
   }

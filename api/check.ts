@@ -13,7 +13,6 @@
  */
 
 import "dotenv/config";
-import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { connectDB } from "../lib/db.js";
 import { GuildConfig, type ILiveAlert } from "../models/GuildConfig.js";
 import { checkTwitchChannel, type TwitchStreamInfo } from "../lib/twitch.js";
@@ -118,7 +117,17 @@ function youtubeToStreamInfo(info: YoutubeVideoInfo): StreamInfo {
 
 // ─── Handler Principal ────────────────────────────────────────────────────────
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
+interface CheckRequest {
+  headers: Record<string, string | string[] | undefined>;
+}
+
+interface CheckResponse {
+  status: (code: number) => {
+    json: (data: any) => any;
+  };
+}
+
+export default async function handler(req: CheckRequest, res: CheckResponse) {
   // Autenticação do cron (Vercel envia Authorization: Bearer <CRON_SECRET>)
   const cronSecret = process.env.CRON_SECRET;
   if (cronSecret) {
